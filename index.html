@@ -646,7 +646,7 @@ var Haptics = {
 // 5. INPUT / DRAG-DROP
 // ═══════════════════════════════════════════════════════════════════════════
 (function(){
-  var ds = { active:false, slotIdx:-1, piece:null, anchorRow:0, anchorCol:0, gridRow:-1, gridCol:-1, valid:false };
+  var ds = { active:false, slotIdx:-1, piece:null, anchorRow:0, anchorCol:0, gridRow:-1, gridCol:-1, valid:false, startX:0, startY:0 };
   var gridEl=null, gridRect=null, cachedCS=0, cachedStep=0, cachedPad=0;
 
   function getClient(e){
@@ -704,10 +704,25 @@ var Haptics = {
     var pTop =cy-ds.anchorRow*cachedStep-cachedCS/2-cachedStep*1.65;
     el.style.left=pLeft+'px'; el.style.top=pTop+'px';
     var b=pieceBounds(ds.piece.cells);
-    var gCol=Math.round((pLeft-gridRect.left-cachedPad)/cachedStep);
-    var gRow=Math.round((pTop -gridRect.top -cachedPad)/cachedStep);
-    gRow=clamp(gRow,-b.minR,N-1-b.maxR);
-    gCol=clamp(gCol,-b.minC,N-1-b.maxC);
+    // Only gate on the BOTTOM boundary using the piece position (pTop), not the
+    // finger (cy). The finger sits ~1.65 cells below the piece, so for the bottom
+    // row the finger ends up in the tray — a finger-based check would always fail
+    // there. We only need to block placement when the piece itself is below the
+    // grid (which means the user's finger is firmly in the tray).
+    var rawRow=(pTop-gridRect.top-cachedPad)/cachedStep;
+    if(rawRow >= N-b.maxR-0.5){
+      // Piece is below the grid — clear ghost and prevent placement
+      gridEl.querySelectorAll('.cell').forEach(function(c){
+        c.classList.remove('ghost-ok','ghost-bad');
+        c.style.removeProperty('outline');
+        if(!c.classList.contains('filled')) c.style.removeProperty('background-color');
+      });
+      ds.gridRow=-1; ds.gridCol=-1; ds.valid=false;
+      return;
+    }
+    var rawCol=(pLeft-gridRect.left-cachedPad)/cachedStep;
+    var gCol=Math.round(rawCol); gCol=clamp(gCol,-b.minC,N-1-b.maxC);
+    var gRow=Math.round(rawRow); gRow=clamp(gRow,-b.minR,N-1-b.maxR);
     var valid=canPlace(ds.piece.cells,gRow,gCol);
     ds.gridRow=gRow; ds.gridCol=gCol; ds.valid=valid;
     renderGhost(ds.piece.cells,gRow,gCol,valid,ds.piece.color);
@@ -780,7 +795,7 @@ var Haptics = {
         if(dist<bestD){ bestD=dist; ds.anchorRow=c[0]; ds.anchorCol=c[1]; }
       });
     }
-    ds.active=true; ds.slotIdx=idx; ds.piece=piece;
+    ds.active=true; ds.slotIdx=idx; ds.piece=piece; ds.startX=cx; ds.startY=cy;
     if(slotEl) slotEl.classList.add('dragging');
     buildDragEl(piece);
     updateDragPos(cx,cy);
@@ -795,13 +810,9 @@ var Haptics = {
     var slotEl=document.getElementById('s'+ds.slotIdx);
     if(slotEl) slotEl.classList.remove('dragging');
 
-    // Only place if the finger was released over the grid — anywhere else returns the piece
-    gridRect=gridEl ? gridEl.getBoundingClientRect() : gridRect;
-    var overGrid = gridRect &&
-      cx >= gridRect.left && cx <= gridRect.right &&
-      cy >= gridRect.top  && cy <= gridRect.bottom;
-
-    if(ds.valid && overGrid){
+    // ds.valid is set in updateDragPos based on piece position (not finger position),
+    // so it is reliable for all rows including the top and bottom.
+    if(ds.valid){
       var placed=placePiece(ds.piece.cells,ds.piece.color,ds.gridRow,ds.gridCol);
       GameState.usedSlots[ds.slotIdx]=true;
       var si=ds.slotIdx;
@@ -812,7 +823,7 @@ var Haptics = {
       renderTray();
       ds.active=false;
     }
-    ds={active:false,slotIdx:-1,piece:null,anchorRow:0,anchorCol:0,gridRow:-1,gridCol:-1,valid:false};
+    ds={active:false,slotIdx:-1,piece:null,anchorRow:0,anchorCol:0,gridRow:-1,gridCol:-1,valid:false,startX:0,startY:0};
   }
 
   function animateCells(coords,cls){
